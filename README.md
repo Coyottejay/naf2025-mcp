@@ -85,6 +85,34 @@ This bundles:
 
 > Requires `python3` (3.10+) on `PATH` (macOS / Linux). No virtual environment or third-party packages required.
 
+### Verified on Grok Build `1.0.104`
+
+```text
+$ grok --version
+grok 1.0.104 (c886b8920efa)
+
+$ grok plugin validate .
+Plugin manifest is valid.
+  name: naf2025-mcp
+  version: 0.1.0
+  components: 1 skill dir(s), 1 command dir(s), 0 agent dir(s), MCP servers
+
+$ grok mcp doctor
+  naf2025 (stdio: python3 .../naf2025-mcp/server/naf2025_mcp.py)
+    ✓ command found
+    ✓ server started (0.0s)
+    ✓ handshake OK (protocol 2025-11-25)
+    ✓ 5 tools discovered
+
+$ grok mcp list-tools naf2025
+Tools for naf2025 (5):
+- audit_fictional_portfolio (cases)
+- lookup_naf_code (code, edition)
+- map_naf2008_to_naf2025 (code, activity_hint, limit)
+- reverse_map_naf2025_to_naf2008 (code, limit)
+- search_naf_labels (query, edition, limit)
+```
+
 ---
 
 ## MCP Tools
