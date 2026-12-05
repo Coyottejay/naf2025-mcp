@@ -113,6 +113,29 @@ Tools for naf2025 (5):
 - search_naf_labels (query, edition, limit)
 ```
 
+### Live Session Trace (`grok-4.7`, `--disable-web-search`)
+
+Executed from `/tmp` with the plugin installed from `Coyottejay/naf2025-mcp` and web search disabled (forcing all answers to come strictly from the MCP server):
+
+```bash
+grok -p --disable-web-search --no-memory --cwd /tmp \
+  "Answer in English: Does French NAF code 47.91 still mean distance selling? Use the naf2025 plugin."
+```
+
+Observed tool calls (18 s, exit 0):
+1. Read `skills/naf2025-check/SKILL.md`
+2. `naf2025__lookup_naf_code({"code": "47.91", "edition": "both"})`
+3. `naf2025__map_naf2008_to_naf2025({"code": "47.91A", "limit": 50})`
+4. `naf2025__map_naf2008_to_naf2025({"code": "47.91B", "limit": 50})`
+5. `naf2025__reverse_map_naf2025_to_naf2008({"code": "47.91Y", "limit": 50})`
+
+Observed answer excerpt:
+> No. In NAF 2025 the number **47.91** no longer means distance selling. Until 31 December 2026 the code in force is still NAF rev. 2 (2008), where it does.
+> - **NAF rev. 2 (2008):** *Vente à distance* — `insee.fr/fr/metadonnees/nafr2/classe/47.91`
+> - **NAF 2025 (effective 1 January 2027):** *Intermediation service activities for non-specialised retail sale* — `insee.fr/fr/metadonnees/naf2025/classe/47.91`
+> - **47.91A** maps to 3 NAF 2025 subclasses (`47.11L`, `47.12H`, `47.91Y`); **47.91B** maps to 36 NAF 2025 subclasses (reclassified by product sold); **47.91Y** receives intermediation from 13 NAF 2008 subclasses.
+> - Ends by reminding the user that INSEE assigns official APE codes automatically on 1 January 2027 and asking whether the business sells goods on its own account or only intermediates.
+
 ---
 
 ## MCP Tools

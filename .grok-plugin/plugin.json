@@ -1,6 +1,6 @@
 {
   "name": "naf2025-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Check and compare French INSEE NAF rev. 2 (2008) and NAF 2025 activity codes ahead of the January 1, 2027 transition. Flags reassigned codes (like 20.51), scope shifts (like 47.91), and 1-to-N splits, with official INSEE links.",
   "author": {
     "name": "Jay",
