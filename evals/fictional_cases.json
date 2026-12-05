@@ -1,0 +1,80 @@
+{
+  "note": "100% fictional companies created for reproducible verification and regression testing. No real business records.",
+  "cases": [
+    {
+      "id": "FICT-001",
+      "name": "Atelier Semelle Rapide (fictional)",
+      "naf2008": "47.91B",
+      "activity_description": "Online retail store selling running shoes directly to consumers on its own account (chaussures)",
+      "expected_verdict": "needs_human_review",
+      "expected_total_targets": 36,
+      "expected_top_candidate": "47.72G",
+      "why_interesting": "47.91B splits into 36 NAF 2025 subclasses; distance retail is reclassified by product sold (47.72G = shoes), NOT into 47.91Y."
+    },
+    {
+      "id": "FICT-002",
+      "name": "Librairie En Ligne Horizon (fictional)",
+      "naf2008": "47.91B",
+      "activity_description": "Specialized online bookstore selling printed books (livres)",
+      "expected_verdict": "needs_human_review",
+      "expected_total_targets": 36,
+      "expected_top_candidate": "47.61Y",
+      "why_interesting": "Same 2008 code (47.91B) as FICT-001, completely different NAF 2025 subclass (47.61Y = books)."
+    },
+    {
+      "id": "FICT-003",
+      "name": "PlaceDuMarche Direct (fictional)",
+      "naf2008": "47.91A",
+      "activity_description": "Online marketplace providing intermediation services between non-specialized retailers and buyers (intermediation)",
+      "expected_verdict": "needs_human_review",
+      "expected_total_targets": 3,
+      "expected_top_candidate": "47.91Y",
+      "why_interesting": "47.91A splits into 3 targets; only an intermediation platform stays in 47.91Y."
+    },
+    {
+      "id": "FICT-004",
+      "name": "Ferme des Grands Blés (fictional)",
+      "naf2008": "01.11Z",
+      "activity_description": "Cereal and oilseed farming",
+      "expected_verdict": "unique_mapping",
+      "expected_total_targets": 1,
+      "expected_top_candidate": "01.11Y",
+      "why_interesting": "Clean 1-to-1 unique correspondence where the suffix changes from Z to Y."
+    },
+    {
+      "id": "FICT-005",
+      "name": "Forge Logicielle Nord (fictional)",
+      "naf2008": "62.01Z",
+      "activity_description": "Custom software development and programming",
+      "expected_verdict": "unique_mapping",
+      "expected_total_targets": 1,
+      "expected_top_candidate": "62.10Y",
+      "why_interesting": "Clean 1-to-1 correspondence where both the class number (62.01 -> 62.10) and letter change."
+    },
+    {
+      "id": "FICT-006",
+      "name": "Dossier Erreur Saisie (fictional)",
+      "naf2008": "99.99Z",
+      "activity_description": "Invalid code test case",
+      "expected_verdict": "invalid_code",
+      "expected_total_targets": 0,
+      "expected_top_candidate": null,
+      "why_interesting": "Ensures unknown codes fail explicitly instead of producing hallucinated targets."
+    }
+  ],
+  "class_collision_checks": [
+    {
+      "code": "47.91",
+      "expected_2008_fr": "Vente à distance",
+      "expected_2025_fr": "Activités de service d’intermédiation pour le commerce de détail non spécialisé",
+      "expected_2025_en": "Intermediation service activities for non-specialised retail sale",
+      "expected_shift_kind": "semantic_shift_or_split"
+    },
+    {
+      "code": "20.51",
+      "expected_2008_fr": "Fabrication de produits explosifs",
+      "expected_2025_en": "Manufacture of liquid biofuels",
+      "expected_shift_kind": "full_code_reuse_collision"
+    }
+  ]
+}

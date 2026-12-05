@@ -1,0 +1,23 @@
+{
+  "name": "naf2025-mcp",
+  "version": "0.1.0",
+  "description": "Verify and compare French INSEE NAF rev. 2 (2008) and NAF 2025 activity codes ahead of the January 1, 2027 transition. Flags reused codes (like 47.91), 1-to-N splits, and cites official INSEE metadata URLs.",
+  "author": {
+    "name": "Jay (La Forge / FacetLab)",
+    "url": "https://jayforge.dev"
+  },
+  "homepage": "https://github.com/Coyottejay/naf2025-mcp",
+  "repository": "https://github.com/Coyottejay/naf2025-mcp",
+  "license": "MIT",
+  "keywords": [
+    "naf2025",
+    "insee",
+    "ape",
+    "nace",
+    "france",
+    "mcp",
+    "classification",
+    "compliance"
+  ],
+  "logo": "assets/logo.svg"
+}
