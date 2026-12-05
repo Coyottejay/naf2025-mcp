@@ -210,8 +210,38 @@ def read_dbf(path: Path) -> list[dict[str, str]]:
         return rows
 
 
-def build_dataset(cache_dir: Path, out_path: Path, refresh: bool = False) -> dict:
+def build_dataset(
+    cache_dir: Path,
+    out_path: Path,
+    refresh: bool = False,
+    verify_checksums: bool = False,
+    built_on: str | None = None,
+) -> dict:
     files = ensure_sources(cache_dir, refresh=refresh)
+
+    if verify_checksums:
+        if not out_path.exists():
+            raise FileNotFoundError(f"Cannot verify checksums: {out_path} does not exist.")
+        existing = json.loads(out_path.read_text(encoding="utf-8"))
+        expected_sources = existing.get("metadata", {}).get("sources", {})
+        mismatches = []
+        for key, path in files.items():
+            actual = sha256_file(path)
+            expected = (expected_sources.get(key) or {}).get("sha256")
+            if expected != actual:
+                mismatches.append(f"{key}: expected {expected}, got {actual}")
+        if mismatches:
+            raise ValueError("INSEE source SHA-256 mismatch:\n  " + "\n  ".join(mismatches))
+
+    # Preserve existing built_on timestamp during deterministic rebuilds unless overridden
+    if built_on is None:
+        if out_path.exists():
+            try:
+                built_on = json.loads(out_path.read_text(encoding="utf-8"))["metadata"]["built_on"]
+            except Exception:
+                built_on = date.today().isoformat()
+        else:
+            built_on = date.today().isoformat()
 
     # 1. NAF rev. 2 (2008) classes and subclasses
     naf2008_classes: dict[str, dict] = {}
@@ -308,7 +338,7 @@ def build_dataset(cache_dir: Path, out_path: Path, refresh: bool = False) -> dic
 
     dataset = {
         "metadata": {
-            "built_on": date.today().isoformat(),
+            "built_on": built_on,
             "editions": {
                 "naf2008": "NAF rev. 2 (2008)",
                 "naf2025": "NAF 2025 (official INSEE update 2026-10, effective 2027-01-01)",
@@ -358,9 +388,25 @@ def main() -> None:
     )
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output JSON path")
     parser.add_argument("--refresh", action="store_true", help="Re-download INSEE source files")
+    parser.add_argument(
+        "--verify-checksums",
+        action="store_true",
+        help="Fail if downloaded/cached INSEE files do not match the SHA-256 hashes recorded in --out",
+    )
+    parser.add_argument(
+        "--built-on",
+        default=None,
+        help="Override metadata.built_on ISO date (defaults to existing value if --out exists)",
+    )
     args = parser.parse_args()
 
-    dataset = build_dataset(args.cache_dir, args.out, refresh=args.refresh)
+    dataset = build_dataset(
+        args.cache_dir,
+        args.out,
+        refresh=args.refresh,
+        verify_checksums=args.verify_checksums,
+        built_on=args.built_on,
+    )
     print("Built", args.out)
     print(json.dumps(dataset["metadata"]["counts"], indent=2))
 

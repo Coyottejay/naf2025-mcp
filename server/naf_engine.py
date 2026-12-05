@@ -2,7 +2,7 @@
 """Deterministic query engine for French INSEE NAF rev. 2 (2008) <-> NAF 2025.
 
 Zero third-party dependencies (Python 3.10+ standard library only).
-All outputs cite official INSEE metadata URLs and preserve human review on ambiguous mappings.
+All outputs cite official INSEE metadata pages and preserve human review on ambiguous mappings.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ STOPWORDS = {
 
 OFFICIAL_DISCLAIMER = (
     "INSEE automatically assigns official NAF 2025 APE codes on January 1, 2027 "
-    "(https://www.insee.fr/fr/information/6790269). This tool verifies official tables "
+    "(https://www.insee.fr/fr/information/6790269). This tool checks official tables "
     "and flags ambiguities for human review; it never assigns an official code."
 )
 
@@ -74,11 +74,6 @@ def normalize_code(raw: str) -> tuple[str, str]:
     """Normalize a NAF class or subclass code into canonical dotted format.
 
     Returns (canonical_code, level) where level is 'class', 'subclass', or 'invalid'.
-    Examples:
-        '4791'   -> ('47.91', 'class')
-        '47.91'  -> ('47.91', 'class')
-        '4791b'  -> ('47.91B', 'subclass')
-        '47.91Y' -> ('47.91Y', 'subclass')
     """
     cleaned = re.sub(r"[\s.-]+", "", (raw or "").strip().upper())
     if re.fullmatch(r"\d{4}", cleaned):
@@ -86,6 +81,17 @@ def normalize_code(raw: str) -> tuple[str, str]:
     if re.fullmatch(r"\d{4}[A-Z]", cleaned):
         return f"{cleaned[:2]}.{cleaned[2:4]}{cleaned[4]}", "subclass"
     return (raw or "").strip().upper(), "invalid"
+
+
+def _parse_edition(edition: str) -> tuple[str, bool, bool] | None:
+    edition_norm = (edition or "both").strip().lower()
+    if edition_norm == "both":
+        return "both", True, True
+    if edition_norm in {"2008", "naf2008"}:
+        return "2008", True, False
+    if edition_norm in {"2025", "naf2025"}:
+        return "2025", False, True
+    return None
 
 
 class NafEngine:
@@ -120,56 +126,111 @@ class NafEngine:
             return None
 
         old_subs = self.subclasses_2008_by_class.get(class_code, [])
-        mapped_target_classes: set[str] = set()
-        mapped_into_same_class_subs: list[str] = []
-        mapped_elsewhere_subs: list[str] = []
-        for sub in old_subs:
-            targets = [m["naf2025"][:5] for m in self.by_2008.get(sub, [])]
-            mapped_target_classes.update(targets)
-            if class_code in targets:
-                mapped_into_same_class_subs.append(sub)
-            if any(t != class_code for t in targets):
-                mapped_elsewhere_subs.append(sub)
+        new_subs = self.subclasses_2025_by_class.get(class_code, [])
 
-        if class_code not in mapped_target_classes:
+        outgoing_classes = sorted(
+            {m["naf2025"][:5] for sub in old_subs for m in self.by_2008.get(sub, [])}
+        )
+        incoming_classes = sorted(
+            {m["naf2008"][:5] for sub in new_subs for m in self.by_2025.get(sub, [])}
+        )
+        outgoing_other = [c for c in outgoing_classes if c != class_code]
+        incoming_other = [c for c in incoming_classes if c != class_code]
+        label_changed = normalize_text(c08["label_fr"]) != normalize_text(c25["label_fr"])
+
+        base = {
+            "class_code": class_code,
+            "naf2008_label_fr": c08["label_fr"],
+            "naf2008_url": c08["url"],
+            "naf2025_label_fr": c25["label_fr"],
+            "naf2025_label_en": c25.get("label_en", ""),
+            "naf2025_url": c25["url"],
+            "label_changed": label_changed,
+            "outgoing_target_classes": outgoing_classes,
+            "incoming_source_classes": incoming_classes,
+        }
+
+        if class_code not in outgoing_classes:
             return {
-                "kind": "full_code_reuse_collision",
+                **base,
+                "kind": "reassigned_class_number",
                 "severity": "high",
                 "summary": (
-                    f"Code {class_code} was completely reassigned between NAF rev. 2 (2008) "
-                    f"and NAF 2025: none of the 2008 subclasses under {class_code} map to "
-                    f"NAF 2025 class {class_code}."
+                    f"Class number {class_code} was reassigned between NAF rev. 2 (2008) "
+                    f"and NAF 2025: none of the 2008 subclasses under {class_code} map into "
+                    f"NAF 2025 class {class_code}. 2008: '{c08['label_fr']}' -> "
+                    f"2025: '{c25['label_fr']}' ({c25.get('label_en', '')})."
                 ),
-                "naf2008_label_fr": c08["label_fr"],
-                "naf2025_label_fr": c25["label_fr"],
-                "naf2025_label_en": c25.get("label_en", ""),
             }
 
-        label_changed = normalize_text(c08["label_fr"]) != normalize_text(c25["label_fr"])
-        if mapped_elsewhere_subs or label_changed:
+        if outgoing_other or incoming_other:
+            parts = []
+            if outgoing_other:
+                parts.append(f"2008 subclasses map into {len(outgoing_classes)} NAF 2025 classes")
+            if incoming_other:
+                parts.append(
+                    f"NAF 2025 class {class_code} receives activities from {len(incoming_other)} other 2008 class(es)"
+                )
+            detail = "; ".join(parts)
             return {
-                "kind": "semantic_shift_or_split",
-                "severity": "high" if mapped_elsewhere_subs else "medium",
+                **base,
+                "kind": "scope_shift_or_split",
+                "severity": "high" if (outgoing_other and label_changed) else "medium",
                 "summary": (
-                    f"Class {class_code} exists in both editions with a different scope: "
-                    f"in NAF rev. 2 (2008) it is '{c08['label_fr']}', whereas in NAF 2025 "
-                    f"it is '{c25['label_fr']}' ({c25.get('label_en', '')}). "
-                    f"Subclasses from 2008 split across {len(mapped_target_classes)} NAF 2025 classes."
+                    f"Class {class_code} changed scope between NAF rev. 2 (2008) "
+                    f"('{c08['label_fr']}') and NAF 2025 ('{c25['label_fr']}' / "
+                    f"{c25.get('label_en', '')}): {detail}."
                 ),
-                "naf2008_label_fr": c08["label_fr"],
-                "naf2025_label_fr": c25["label_fr"],
-                "naf2025_label_en": c25.get("label_en", ""),
-                "target_class_count": len(mapped_target_classes),
+            }
+
+        if label_changed:
+            return {
+                **base,
+                "kind": "label_rewording_only",
+                "severity": "low",
+                "summary": (
+                    f"Class {class_code} kept the same correspondence scope, with an updated "
+                    f"heading: 2008 '{c08['label_fr']}' -> 2025 '{c25['label_fr']}'."
+                ),
             }
         return None
 
+    def compute_summary_stats(self) -> dict[str, int]:
+        """Compute verifiable structural counts directly from the loaded tables."""
+        split_subclasses = sum(
+            1 for code in self.naf2008_subclasses if len(self.by_2008.get(code, [])) > 1
+        )
+        reassigned_classes = 0
+        scope_shift_classes = 0
+        for cls in sorted(set(self.naf2008_classes) & set(self.naf2025_classes)):
+            shift = self._detect_class_shift(cls)
+            if not shift:
+                continue
+            if shift["kind"] == "reassigned_class_number":
+                reassigned_classes += 1
+            elif shift["kind"] == "scope_shift_or_split":
+                scope_shift_classes += 1
+        return {
+            "naf2008_classes": len(self.naf2008_classes),
+            "naf2008_subclasses": len(self.naf2008_subclasses),
+            "naf2025_classes": len(self.naf2025_classes),
+            "naf2025_subclasses": len(self.naf2025_subclasses),
+            "mappings": len(self.mappings),
+            "naf2008_subclasses_splitting": split_subclasses,
+            "reassigned_class_numbers": reassigned_classes,
+            "scope_shift_classes": scope_shift_classes,
+        }
+
     def lookup_code(self, code: str, edition: str = "both") -> dict[str, Any]:
-        edition_norm = (edition or "both").strip().lower()
-        if edition_norm not in {"both", "2008", "naf2008", "2025", "naf2025"}:
+        parsed_ed = _parse_edition(edition)
+        if parsed_ed is None:
             return {
+                "input": code,
+                "found": False,
                 "error": f"Invalid edition {edition!r}. Expected 'both', '2008', or '2025'.",
                 "official_note": OFFICIAL_DISCLAIMER,
             }
+        _, want_2008, want_2025 = parsed_ed
 
         canonical, level = normalize_code(code)
         if level == "invalid":
@@ -182,9 +243,6 @@ class NafEngine:
                 ),
                 "official_note": OFFICIAL_DISCLAIMER,
             }
-
-        want_2008 = edition_norm in {"both", "2008", "naf2008"}
-        want_2025 = edition_norm in {"both", "2025", "naf2025"}
 
         result: dict[str, Any] = {
             "input": code,
@@ -221,13 +279,14 @@ class NafEngine:
             shift = self._detect_class_shift(canonical)
             if shift and want_2008 and want_2025:
                 result["edition_shift"] = shift
-                result["warnings"].append(shift["summary"])
-                result["follow_up_questions"].extend(
-                    [
-                        f"Which edition does the document or registry refer to for {canonical} (NAF rev. 2 / 2008 vs NAF 2025)?",
-                        "What is the company's actual principal activity (products sold or services delivered, and whether it acts as an intermediary or principal)?",
-                    ]
-                )
+                if shift["kind"] != "label_rewording_only":
+                    result["warnings"].append(shift["summary"])
+                    result["follow_up_questions"].extend(
+                        [
+                            f"Which edition does the document or registry refer to for {canonical} (NAF rev. 2 / 2008 vs NAF 2025)?",
+                            "What is the company's actual principal activity (exact product sold or service delivered, and whether it acts on its own account or as an intermediary)?",
+                        ]
+                    )
 
         else:
             if want_2008 and canonical in self.naf2008_subclasses:
@@ -235,10 +294,13 @@ class NafEngine:
                 entry["edition"] = self.metadata["editions"]["naf2008"]
                 entry["parent_class"] = self.naf2008_classes.get(entry["class_code"])
                 outgoing = self.by_2008.get(canonical, [])
-                entry["naf2025_mapping_count"] = len(outgoing)
-                entry["naf2025_mapping_status"] = (
-                    "unique" if len(outgoing) == 1 and outgoing[0]["mapping_type"] == "Unique" else "multiple"
-                )
+                entry["naf2025_target_count"] = len(outgoing)
+                if len(outgoing) == 0:
+                    entry["naf2025_mapping_status"] = "unmapped"
+                elif len(outgoing) == 1:
+                    entry["naf2025_mapping_status"] = "single_target"
+                else:
+                    entry["naf2025_mapping_status"] = "multiple_targets"
                 result["editions"]["naf2008"] = entry
                 result["found"] = True
 
@@ -253,9 +315,8 @@ class NafEngine:
                 result["editions"]["naf2025"] = entry
                 result["found"] = True
 
-            # Check if the parent class shifted meaning between 2008 and 2025
             shift = self._detect_class_shift(canonical[:5])
-            if shift and result["found"]:
+            if shift and result["found"] and shift["kind"] != "label_rewording_only":
                 result["parent_class_shift"] = shift
                 result["warnings"].append(shift["summary"])
 
@@ -272,6 +333,7 @@ class NafEngine:
             if not subs:
                 return {
                     "input": code,
+                    "normalized_code": canonical,
                     "found": False,
                     "error": f"NAF rev. 2 class {canonical} not found.",
                     "official_note": OFFICIAL_DISCLAIMER,
@@ -298,6 +360,9 @@ class NafEngine:
                     for s in subs
                 ],
                 "edition_shift": self._detect_class_shift(canonical),
+                "follow_up_questions": [
+                    f"Which 5-character NAF rev. 2 subclass under {canonical} applies ({', '.join(subs)})?"
+                ],
                 "official_note": OFFICIAL_DISCLAIMER,
             }
 
@@ -315,9 +380,27 @@ class NafEngine:
 
         source = self.naf2008_subclasses[canonical]
         raw_targets = self.by_2008.get(canonical, [])
-        is_unique = len(raw_targets) == 1 and raw_targets[0]["mapping_type"] == "Unique"
+        if not raw_targets:
+            return {
+                "input": code,
+                "normalized_code": canonical,
+                "found": True,
+                "status": "unmapped",
+                "requires_human_review": True,
+                "rationale": f"No INSEE NAF 2025 correspondence row found for {canonical}.",
+                "naf2008": source,
+                "total_targets": 0,
+                "returned_targets": 0,
+                "targets": [],
+                "follow_up_questions": [
+                    "Verify the company's principal activity directly in the NAF 2025 structure."
+                ],
+                "official_note": OFFICIAL_DISCLAIMER,
+            }
 
+        is_single_target = len(raw_targets) == 1
         hint_tokens = tokenize(activity_hint or "")
+
         prepared: list[tuple[dict[str, Any], dict[str, Any], set[str], set[str]]] = []
         heading_df: dict[str, int] = defaultdict(int)
         content_df: dict[str, int] = defaultdict(int)
@@ -368,25 +451,51 @@ class NafEngine:
                             score += 0.75 * max(c_idf(w) for w in pref_c)
                             matched_tokens.append(tok)
 
+            incoming_count = len(self.by_2025.get(target_info["code"], []))
             candidates.append(
                 {
                     "code": target_info["code"],
                     "label_fr": target_info["label_fr"],
                     "label_en": target_info.get("label_en", ""),
                     "url": target_info["url"],
-                    "mapping_type": m["mapping_type"],
+                    "insee_forward_mapping_type": m["mapping_type"],
+                    "target_incoming_2008_count": incoming_count,
                     "common_content_fr": m["common_content"],
                     "matched_hint_terms": matched_tokens,
                     "hint_score": round(score, 2),
                 }
             )
 
-        if hint_tokens:
-            candidates.sort(key=lambda item: (-item["hint_score"], item["code"]))
+        ranking_applied = False
+        ranking_note = ""
+        if hint_tokens and not is_single_target:
+            max_score = max(c["hint_score"] for c in candidates)
+            distinct_scores = {c["hint_score"] for c in candidates}
+            # Only claim ranking worked if at least one non-boilerplate term separated candidates
+            top_terms = {
+                t
+                for c in candidates
+                if c["hint_score"] == max_score
+                for t in c["matched_hint_terms"]
+                if heading_df.get(t, n_docs) < n_docs
+            }
+            if max_score > 0 and len(distinct_scores) > 1 and top_terms:
+                candidates.sort(key=lambda item: (-item["hint_score"], item["code"]))
+                ranking_applied = True
+                ranking_note = (
+                    "Candidates ordered by deterministic TF-IDF keyword overlap against official "
+                    "INSEE FR/EN headings and correspondence notes."
+                )
+            else:
+                ranking_note = (
+                    "No discriminating keyword match found in official INSEE FR/EN labels for this hint; "
+                    "returning official targets in code order. Ask what exact product or service is sold "
+                    "using official INSEE terms (e.g. 'footwear'/'chaussures', 'books'/'livres')."
+                )
 
-        shown = candidates[: max(1, min(limit, len(candidates)))] if candidates else []
+        shown = candidates[: max(1, min(limit, len(candidates)))]
         follow_ups: list[str] = []
-        if not is_unique:
+        if not is_single_target:
             follow_ups.append(
                 f"{canonical} maps to {len(candidates)} different NAF 2025 subclasses. "
                 "Confirm the company's main revenue-generating activity (exact product/service and role) before selecting a candidate."
@@ -398,31 +507,44 @@ class NafEngine:
                     "or act as an intermediation platform/marketplace (47.91Y / 47.92x)?"
                 )
 
-        if is_unique:
+        if is_single_target:
             t0 = candidates[0]
-            rationale = (
-                f"Official INSEE unique correspondence: NAF rev. 2 {canonical} "
-                f"('{source['label_fr']}') maps 1-to-1 to NAF 2025 {t0['code']} "
-                f"('{t0['label_fr']}')."
-            )
+            incoming = t0["target_incoming_2008_count"]
+            if incoming == 1:
+                relation = "bijective_1_to_1"
+                rationale = (
+                    f"Single official target (1-to-1): NAF rev. 2 {canonical} ('{source['label_fr']}') "
+                    f"maps solely to NAF 2025 {t0['code']} ('{t0['label_fr']}'), which has no other 2008 source."
+                )
+            else:
+                relation = "single_target_many_to_one"
+                rationale = (
+                    f"Single official target for this source (many-to-1): NAF rev. 2 {canonical} "
+                    f"('{source['label_fr']}') maps solely to NAF 2025 {t0['code']} ('{t0['label_fr']}'), "
+                    f"which consolidates {incoming} NAF rev. 2 subclasses."
+                )
         else:
+            relation = "one_to_many_split"
             rationale = (
-                f"Official INSEE multiple correspondence: NAF rev. 2 {canonical} "
-                f"('{source['label_fr']}') splits across {len(candidates)} NAF 2025 subclasses "
-                "and requires human verification of the actual principal activity."
+                f"Multiple official targets: NAF rev. 2 {canonical} ('{source['label_fr']}') "
+                f"maps to {len(candidates)} NAF 2025 subclasses and requires human verification "
+                "of the actual principal activity."
             )
 
         return {
             "input": code,
             "normalized_code": canonical,
             "found": True,
-            "status": "unique" if is_unique else "multiple",
-            "requires_human_review": not is_unique,
+            "status": "single_target" if is_single_target else "multiple_targets",
+            "relation": relation,
+            "requires_human_review": not is_single_target,
             "rationale": rationale,
             "naf2008": source,
             "total_targets": len(candidates),
             "returned_targets": len(shown),
             "activity_hint": activity_hint or "",
+            "ranking_applied": ranking_applied,
+            "ranking_note": ranking_note,
             "targets": shown,
             "follow_up_questions": follow_ups,
             "official_note": OFFICIAL_DISCLAIMER,
@@ -452,6 +574,7 @@ class NafEngine:
                 "status": "unmapped_new_subclass",
                 "naf2025": target,
                 "total_sources": 0,
+                "returned_sources": 0,
                 "sources": [],
                 "insee_note": self.unmapped_naf2025[canonical],
                 "official_note": OFFICIAL_DISCLAIMER,
@@ -462,17 +585,19 @@ class NafEngine:
                 "code": m["naf2008"],
                 "label_fr": self.naf2008_subclasses[m["naf2008"]]["label_fr"],
                 "url": self.naf2008_subclasses[m["naf2008"]]["url"],
-                "mapping_type": m["mapping_type"],
+                "insee_forward_mapping_type": m["mapping_type"],
+                "source_outgoing_2025_count": len(self.by_2008.get(m["naf2008"], [])),
                 "common_content_fr": m["common_content"],
             }
             for m in incoming
         ]
         shown = sources[: max(1, min(limit, len(sources)))] if sources else []
+        status = "single_source" if len(sources) == 1 else "multiple_sources"
         return {
             "input": code,
             "normalized_code": canonical,
             "found": True,
-            "status": "unique" if len(sources) == 1 and sources[0]["mapping_type"] == "Unique" else "multiple",
+            "status": status,
             "naf2025": target,
             "total_sources": len(sources),
             "returned_sources": len(shown),
@@ -483,14 +608,27 @@ class NafEngine:
     def search_labels(
         self, query: str, edition: str = "both", limit: int = 10
     ) -> dict[str, Any]:
+        parsed_ed = _parse_edition(edition)
+        if parsed_ed is None:
+            return {
+                "query": query,
+                "found": False,
+                "error": f"Invalid edition {edition!r}. Expected 'both', '2008', or '2025'.",
+                "results": [],
+                "official_note": OFFICIAL_DISCLAIMER,
+            }
+        edition_norm, want_2008, want_2025 = parsed_ed
+
         tokens = tokenize(query)
         raw_norm = normalize_text(query)
         if not raw_norm:
-            return {"query": query, "results": [], "error": "Empty query."}
-
-        edition_norm = (edition or "both").strip().lower()
-        want_2008 = edition_norm in {"both", "2008", "naf2008"}
-        want_2025 = edition_norm in {"both", "2025", "naf2025"}
+            return {
+                "query": query,
+                "found": False,
+                "error": "Query must not be empty.",
+                "results": [],
+                "official_note": OFFICIAL_DISCLAIMER,
+            }
 
         scored: list[tuple[int, str, dict[str, Any]]] = []
 
@@ -549,12 +687,26 @@ class NafEngine:
             "official_note": OFFICIAL_DISCLAIMER,
         }
 
-    def audit_portfolio(self, cases: list[dict[str, Any]]) -> dict[str, Any]:
-        """Run a verifiable audit over a batch of fictional/test cases."""
+    def audit_portfolio(self, cases: list[Any]) -> dict[str, Any]:
+        """Run a verifiable audit over a batch of synthetic/test cases."""
         findings: list[dict[str, Any]] = []
-        counts = {"unique": 0, "needs_review": 0, "invalid": 0}
+        counts = {"single_target": 0, "needs_review": 0, "subclass_required": 0, "invalid": 0}
 
         for idx, case in enumerate(cases, start=1):
+            if not isinstance(case, dict):
+                counts["invalid"] += 1
+                findings.append(
+                    {
+                        "id": f"CASE-{idx:03d}",
+                        "input_naf2008": "",
+                        "verdict": "invalid_record",
+                        "requires_human_review": True,
+                        "one_sentence_reason": "Case entry must be a JSON object with a 'naf2008' field.",
+                        "candidates": [],
+                    }
+                )
+                continue
+
             case_id = str(case.get("id") or f"CASE-{idx:03d}")
             raw_code = str(case.get("naf2008") or "")
             activity = str(case.get("activity_description") or "")
@@ -572,17 +724,33 @@ class NafEngine:
                         "candidates": [],
                     }
                 )
-            elif mapped["status"] == "unique":
-                counts["unique"] += 1
+            elif mapped["status"] == "class_level_input":
+                counts["subclass_required"] += 1
+                findings.append(
+                    {
+                        "id": case_id,
+                        "input_naf2008": mapped["normalized_code"],
+                        "verdict": "subclass_required",
+                        "requires_human_review": True,
+                        "one_sentence_reason": mapped["summary"],
+                        "naf2008_url": mapped["naf2008_class"]["url"],
+                        "subclasses": mapped["subclasses"],
+                        "follow_up_questions": mapped.get("follow_up_questions", []),
+                    }
+                )
+            elif mapped["status"] == "single_target":
+                counts["single_target"] += 1
                 t0 = mapped["targets"][0]
                 findings.append(
                     {
                         "id": case_id,
                         "input_naf2008": mapped["normalized_code"],
-                        "verdict": "unique_mapping",
+                        "verdict": "single_target",
+                        "relation": mapped["relation"],
                         "requires_human_review": False,
                         "one_sentence_reason": mapped["rationale"],
                         "naf2008_url": mapped["naf2008"]["url"],
+                        "total_official_targets": 1,
                         "candidates": [
                             {
                                 "code": t0["code"],
@@ -611,9 +779,11 @@ class NafEngine:
                         "input_naf2008": mapped["normalized_code"],
                         "verdict": "needs_human_review",
                         "requires_human_review": True,
-                        "one_sentence_reason": mapped.get("rationale") or mapped.get("summary", ""),
+                        "ranking_applied": mapped.get("ranking_applied", False),
+                        "ranking_note": mapped.get("ranking_note", ""),
+                        "one_sentence_reason": mapped.get("rationale", ""),
                         "total_official_targets": mapped.get("total_targets", len(top_candidates)),
-                        "naf2008_url": (mapped.get("naf2008") or {}).get("url", ""),
+                        "naf2008_url": mapped["naf2008"]["url"],
                         "top_candidates": top_candidates,
                         "follow_up_questions": mapped.get("follow_up_questions", []),
                     }
@@ -637,7 +807,7 @@ def main() -> None:
 
     p_map = sub.add_parser("map", help="Map a NAF rev. 2 (2008) subclass to NAF 2025.")
     p_map.add_argument("code")
-    p_map.add_argument("--hint", default=None, help="Optional activity description for ranking splits")
+    p_map.add_argument("--hint", default=None, help="Optional activity keywords for TF-IDF ranking")
     p_map.add_argument("--limit", type=int, default=10)
 
     p_rev = sub.add_parser("reverse", help="Reverse-map a NAF 2025 subclass to NAF rev. 2 (2008).")
@@ -651,6 +821,8 @@ def main() -> None:
 
     p_audit = sub.add_parser("audit", help="Run batch audit on a JSON file of fictional cases.")
     p_audit.add_argument("cases_file", type=Path)
+
+    sub.add_parser("stats", help="Print verifiable structural counts computed from the INSEE tables.")
 
     args = parser.parse_args()
     engine = NafEngine()
@@ -667,6 +839,8 @@ def main() -> None:
         payload = json.loads(args.cases_file.read_text(encoding="utf-8"))
         cases = payload["cases"] if isinstance(payload, dict) and "cases" in payload else payload
         out = engine.audit_portfolio(cases)
+    elif args.cmd == "stats":
+        out = engine.compute_summary_stats()
     else:
         raise SystemExit(2)
 

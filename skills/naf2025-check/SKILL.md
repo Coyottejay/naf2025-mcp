@@ -1,11 +1,11 @@
 ---
 name: naf2025-check
-description: Verify French INSEE NAF rev. 2 (2008) vs NAF 2025 activity codes, flag reused code collisions (such as 47.91), inspect official 1-to-N correspondence splits, and cite dated INSEE source URLs.
-when-to-use: Use when the user asks about a French NAF or APE code, NAF 2025 transition (January 1, 2027), code correspondence between NAF rev. 2 and NAF 2025, or whether a code changed meaning.
+description: Check French INSEE NAF rev. 2 (2008) vs NAF 2025 activity codes, flag reassigned class numbers and scope shifts (such as 47.91 and 20.51), inspect official 1-to-N correspondence splits, and link each code's official INSEE page.
+when-to-use: Use when the user asks about a French NAF or APE code, the January 1, 2027 NAF 2025 transition, code correspondence between NAF rev. 2 and NAF 2025, or whether a code changed meaning.
 argument-hint: <naf-code-or-activity>
 user-invocable: true
 license: MIT
-compatibility: Requires python3 (standard library only, no pip packages)
+compatibility: Requires python3 3.10+ (standard library only, no pip packages; macOS/Linux)
 metadata:
   author: Jay (Coyottejay)
   short-description: Official INSEE NAF 2008 <-> NAF 2025 verifier and split analyzer
@@ -13,24 +13,24 @@ metadata:
 
 # NAF 2025 Verification Skill
 
-Verify French business activity codes (NAF / APE) strictly against the bundled official INSEE tables via the `naf2025` MCP server. Never rely on model memory for NAF definitions or correspondences.
+Verify French business activity codes (NAF / APE) strictly against the bundled official INSEE tables via the `naf2025` MCP server. Do not rely on model memory for NAF headings or correspondences.
 
 ## Rules
 
-1. **Always query the MCP server first.**
-   - For a 4-digit class (e.g. `47.91`) or any code whose edition is unspecified, call `lookup_naf_code` with `edition: "both"`.
-   - For a 5-character NAF rev. 2 (2008) subclass (e.g. `47.91B`, `62.01Z`), call `map_naf2008_to_naf2025` (pass `activity_hint` if the user described the business activity).
-   - For a NAF 2025 subclass (e.g. `47.91Y`, `46.89Y`), call `reverse_map_naf2025_to_naf2008`.
-   - For keyword lookup in French or English, call `search_naf_labels`.
-   - For a batch of fictional/anonymized records, call `audit_fictional_portfolio`.
+1. **Always start with `lookup_naf_code` (`edition: "both"`).**
+   - Do not guess a subclass's edition from its suffix letter (`47.72G` is a NAF 2025 code, not 2008).
+   - Call `lookup_naf_code(code, edition="both")` first for any 4-digit class or 5-character subclass.
+   - If the code exists in `naf2008`, follow up with `map_naf2008_to_naf2025` (pass `activity_hint` if the user described the business activity).
+   - If the code exists in `naf2025`, follow up with `reverse_map_naf2025_to_naf2008`.
+   - If the user gave an activity description instead of a code, call `search_naf_labels`.
 
-2. **Flag edition collisions explicitly.**
-   - When `edition_shift` or `parent_class_shift` is present (for example `47.91` or `20.51`), display **both** dated definitions side by side:
-     - **NAF rev. 2 (2008)** label + official INSEE URL
-     - **NAF 2025 (effective 2027-01-01)** FR & EN labels + official INSEE URL
+2. **Show both editions whenever a code number changed meaning or scope.**
+   - When `edition_shift` or `parent_class_shift` is present (for example `47.91` or `20.51`), show both official headings and both INSEE links side by side:
+     - **NAF rev. 2 (2008)** heading + `naf2008_url`
+     - **NAF 2025 (effective 2027-01-01)** FR & EN headings + `naf2025_url`
 
-3. **Keep human review on every `multiple` split.**
-   - Never declare an "official" APE code. INSEE automatically assigns the official NAF 2025 APE code on January 1, 2027 (`https://www.insee.fr/fr/information/6790269`).
-   - When `status == "multiple"`, state the exact number of official targets, summarize the top candidates with their INSEE URLs, give a **one-sentence rationale**, and ask a concrete follow-up question about the company's actual principal activity.
+3. **Keep human review on every split (`multiple_targets`) and unranked hint.**
+   - Never claim an "official" APE code. INSEE assigns official NAF 2025 APE codes automatically on January 1, 2027 (`https://www.insee.fr/fr/information/6790269`).
+   - When `status == "multiple_targets"`, state the exact number of official targets, distinguish single-target many-to-1 vs 1-to-1 mappings accurately, note if `ranking_applied` is `false`, and ask a concrete follow-up question about the company's actual principal activity.
 
-4. **Cite the exact INSEE URL returned by the tool** for every code mentioned.
+4. **Link the exact INSEE metadata URL returned by the tool** for every code cited.

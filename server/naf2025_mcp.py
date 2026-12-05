@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Zero-dependency MCP (Model Context Protocol) stdio server for French INSEE NAF 2025.
 
-Speaks JSON-RPC 2.0 over newline-delimited stdio (compatible with Grok Build / rmcp,
-Claude Code, Codex, Cursor, and MCP Inspector).
+Speaks JSON-RPC 2.0 over newline-delimited UTF-8 stdio.
+Supports MCP protocol versions 2024-11-05, 2025-03-26, 2025-06-18, and 2025-11-25
+(including Grok Build's rmcp client).
 """
 
 from __future__ import annotations
@@ -18,28 +19,35 @@ from naf_engine import NafEngine  # noqa: E402
 
 SERVER_NAME = "naf2025-mcp"
 SERVER_VERSION = "0.1.0"
-PROTOCOL_VERSION = "2024-11-05"
+SUPPORTED_PROTOCOL_VERSIONS = (
+    "2024-11-05",
+    "2025-03-26",
+    "2025-06-18",
+    "2025-11-25",
+)
+DEFAULT_PROTOCOL_VERSION = "2025-11-25"
+STRUCTURED_CONTENT_VERSIONS = {"2025-06-18", "2025-11-25"}
 
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "lookup_naf_code",
         "description": (
-            "Look up a French INSEE NAF class (e.g. '47.91') or subclass (e.g. '47.91B', '47.91Y') "
-            "across NAF rev. 2 (2008) and NAF 2025. Automatically flags code-reuse collisions and "
-            "semantic shifts between editions, returning official FR/EN labels and INSEE URLs."
+            "Look up a French INSEE NAF class (e.g. '47.91') or subclass (e.g. '47.91B', '47.72G', '47.91Y') "
+            "across NAF rev. 2 (2008) and NAF 2025. Flags reassigned class numbers and scope shifts "
+            "between editions, returning official FR/EN labels and INSEE URLs."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "code": {
                     "type": "string",
-                    "description": "NAF class (4 digits, e.g. '47.91' or '4791') or subclass (e.g. '47.91B', '47.91Y').",
+                    "description": "NAF class (4 digits, e.g. '47.91' or '4791') or subclass (e.g. '47.91B', '47.72G').",
                 },
                 "edition": {
                     "type": "string",
                     "enum": ["both", "2008", "2025"],
                     "default": "both",
-                    "description": "Edition scope to inspect. Defaults to 'both' to catch code reuse.",
+                    "description": "Edition scope to inspect. Defaults to 'both' to catch reused codes.",
                 },
             },
             "required": ["code"],
@@ -49,9 +57,9 @@ TOOLS: list[dict[str, Any]] = [
         "name": "map_naf2008_to_naf2025",
         "description": (
             "Map a NAF rev. 2 (2008) subclass (e.g. '47.91B', '01.11Z', '62.01Z') to its official "
-            "INSEE NAF 2025 target subclass(es). Distinguishes 1-to-1 unique mappings from 1-to-N "
-            "splits, includes official INSEE disambiguation notes, and optionally ranks candidates "
-            "using an activity hint while keeping the final decision with a human reviewer."
+            "INSEE NAF 2025 target subclass(es). Separates single-target mappings (1-to-1 vs many-to-1) "
+            "from 1-to-N splits, returns official INSEE correspondence notes, and optionally ranks "
+            "candidates by TF-IDF keyword overlap while keeping human review required on splits."
         ),
         "inputSchema": {
             "type": "object",
@@ -62,7 +70,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "activity_hint": {
                     "type": "string",
-                    "description": "Optional real activity description (FR or EN) to rank split candidates.",
+                    "description": "Optional activity keywords (FR or official INSEE EN terms) to rank split candidates.",
                 },
                 "limit": {
                     "type": "integer",
@@ -78,8 +86,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "reverse_map_naf2025_to_naf2008",
         "description": (
-            "Reverse-map an official NAF 2025 subclass (e.g. '47.91Y' or '46.89Y') back to all "
-            "NAF rev. 2 (2008) subclasses that feed into it, citing INSEE correspondence notes."
+            "Reverse-map an official NAF 2025 subclass (e.g. '47.91Y', '47.72G', '46.89Y') back to "
+            "all NAF rev. 2 (2008) subclasses that map into it, citing INSEE correspondence notes."
         ),
         "inputSchema": {
             "type": "object",
@@ -101,7 +109,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "search_naf_labels",
         "description": (
-            "Search official INSEE NAF rev. 2 (FR) and NAF 2025 (FR + EN) class and subclass labels "
+            "Search official INSEE NAF rev. 2 (FR) and NAF 2025 (FR + EN) class and subclass headings "
             "using accent-insensitive keyword matching."
         ),
         "inputSchema": {
@@ -109,7 +117,7 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Search keywords in French or English (e.g. 'intermediation', 'chaussures', 'software').",
+                    "description": "Search keywords in French or English (e.g. 'intermediation', 'footwear', 'chaussures').",
                 },
                 "edition": {
                     "type": "string",
@@ -129,9 +137,9 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "audit_fictional_portfolio",
         "description": (
-            "Run a deterministic NAF 2008 -> NAF 2025 transition check over a list of cases "
-            "(each with id, naf2008, activity_description), producing a one-sentence grounded "
-            "rationale, official INSEE links, and a human-review flag per case."
+            "Batch-check a list of test or anonymized cases (each with id, naf2008, activity_description) "
+            "against the official NAF 2008 -> NAF 2025 table. Named explicitly for synthetic/anonymized "
+            "verification batches rather than live client databases."
         ),
         "inputSchema": {
             "type": "object",
@@ -147,13 +155,145 @@ TOOLS: list[dict[str, Any]] = [
                         },
                         "required": ["naf2008"],
                     },
-                    "description": "List of cases to check (synthetic/anonymized records recommended).",
+                    "description": "List of fictional or anonymized cases to verify.",
                 }
             },
             "required": ["cases"],
         },
     },
 ]
+
+
+class McpSession:
+    def __init__(self, engine: NafEngine) -> None:
+        self.engine = engine
+        self.protocol_version: str = DEFAULT_PROTOCOL_VERSION
+
+    def _negotiate_protocol(self, requested: Any) -> str:
+        if isinstance(requested, str) and requested in SUPPORTED_PROTOCOL_VERSIONS:
+            return requested
+        return DEFAULT_PROTOCOL_VERSION
+
+    def handle_request(self, req: dict[str, Any]) -> dict[str, Any] | None:
+        method = req.get("method")
+        req_id = req.get("id")
+
+        # JSON-RPC notifications have no id and expect no response
+        if req_id is None:
+            return None
+
+        if not isinstance(method, str):
+            return _error_response(req_id, -32600, "Invalid Request: 'method' must be a string.")
+
+        raw_params = req.get("params")
+        if raw_params is None:
+            params: dict[str, Any] = {}
+        elif isinstance(raw_params, dict):
+            params = raw_params
+        else:
+            return _error_response(req_id, -32602, "Invalid params: expected a JSON object.")
+
+        if method == "initialize":
+            self.protocol_version = self._negotiate_protocol(params.get("protocolVersion"))
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": self.protocol_version,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+                },
+            }
+
+        if method == "ping":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+        if method == "tools/list":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
+
+        if method == "tools/call":
+            name = params.get("name")
+            args = params.get("arguments")
+            if args is None:
+                args = {}
+            elif not isinstance(args, dict):
+                return _error_response(req_id, -32602, "Invalid params: 'arguments' must be an object.")
+
+            try:
+                if name == "lookup_naf_code":
+                    if not isinstance(args.get("code"), str):
+                        return _error_response(req_id, -32602, "Missing or non-string 'code' argument.")
+                    data = self.engine.lookup_code(
+                        code=args["code"],
+                        edition=str(args.get("edition", "both")),
+                    )
+                elif name == "map_naf2008_to_naf2025":
+                    if not isinstance(args.get("code"), str):
+                        return _error_response(req_id, -32602, "Missing or non-string 'code' argument.")
+                    hint = args.get("activity_hint")
+                    if hint is not None and not isinstance(hint, str):
+                        return _error_response(req_id, -32602, "'activity_hint' must be a string.")
+                    data = self.engine.map_2008_to_2025(
+                        code=args["code"],
+                        activity_hint=hint,
+                        limit=_parse_limit(args.get("limit"), default=10),
+                    )
+                elif name == "reverse_map_naf2025_to_naf2008":
+                    if not isinstance(args.get("code"), str):
+                        return _error_response(req_id, -32602, "Missing or non-string 'code' argument.")
+                    data = self.engine.reverse_map_2025_to_2008(
+                        code=args["code"],
+                        limit=_parse_limit(args.get("limit"), default=25),
+                    )
+                elif name == "search_naf_labels":
+                    if not isinstance(args.get("query"), str):
+                        return _error_response(req_id, -32602, "Missing or non-string 'query' argument.")
+                    data = self.engine.search_labels(
+                        query=args["query"],
+                        edition=str(args.get("edition", "both")),
+                        limit=_parse_limit(args.get("limit"), default=10),
+                    )
+                elif name == "audit_fictional_portfolio":
+                    cases = args.get("cases")
+                    if not isinstance(cases, list):
+                        return _error_response(req_id, -32602, "'cases' must be a JSON array.")
+                    data = self.engine.audit_portfolio(cases)
+                else:
+                    return _error_response(req_id, -32602, f"Unknown tool: {name!r}")
+
+                is_err = bool(data.get("error"))
+                result: dict[str, Any] = {
+                    "content": [
+                        {"type": "text", "text": json.dumps(data, ensure_ascii=False, indent=2)}
+                    ],
+                    "isError": is_err,
+                }
+                if self.protocol_version in STRUCTURED_CONTENT_VERSIONS and not is_err:
+                    result["structuredContent"] = data
+                return {"jsonrpc": "2.0", "id": req_id, "result": result}
+            except ValueError as exc:
+                return _error_response(req_id, -32602, str(exc))
+            except Exception as exc:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": f"Tool error: {exc}"}],
+                        "isError": True,
+                    },
+                }
+
+        return _error_response(req_id, -32601, f"Method not found: {method!r}")
+
+
+def _parse_limit(raw: Any, default: int) -> int:
+    if raw is None:
+        return default
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError("'limit' must be an integer between 1 and 50.")
+    if not (1 <= raw <= 50):
+        raise ValueError("'limit' must be between 1 and 50.")
+    return raw
 
 
 def _write_message(payload: dict[str, Any]) -> None:
@@ -166,93 +306,17 @@ def _error_response(req_id: Any, code: int, message: str) -> dict[str, Any]:
 
 
 def handle_request(engine: NafEngine, req: dict[str, Any]) -> dict[str, Any] | None:
-    method = req.get("method")
-    req_id = req.get("id")
-    params = req.get("params") or {}
-
-    # JSON-RPC notifications have no id and expect no response
-    if req_id is None:
-        return None
-
-    if method == "initialize":
-        client_version = params.get("protocolVersion") or PROTOCOL_VERSION
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "protocolVersion": client_version,
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-            },
-        }
-
-    if method == "ping":
-        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
-
-    if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
-
-    if method == "tools/call":
-        name = params.get("name")
-        args = params.get("arguments") or {}
-        try:
-            if name == "lookup_naf_code":
-                data = engine.lookup_code(
-                    code=str(args.get("code", "")),
-                    edition=str(args.get("edition", "both")),
-                )
-            elif name == "map_naf2008_to_naf2025":
-                data = engine.map_2008_to_2025(
-                    code=str(args.get("code", "")),
-                    activity_hint=args.get("activity_hint"),
-                    limit=int(args.get("limit", 10)),
-                )
-            elif name == "reverse_map_naf2025_to_naf2008":
-                data = engine.reverse_map_2025_to_2008(
-                    code=str(args.get("code", "")),
-                    limit=int(args.get("limit", 25)),
-                )
-            elif name == "search_naf_labels":
-                data = engine.search_labels(
-                    query=str(args.get("query", "")),
-                    edition=str(args.get("edition", "both")),
-                    limit=int(args.get("limit", 10)),
-                )
-            elif name == "audit_fictional_portfolio":
-                cases = args.get("cases")
-                if not isinstance(cases, list):
-                    raise ValueError("'cases' must be a list of objects.")
-                data = engine.audit_portfolio(cases)
-            else:
-                return _error_response(req_id, -32601, f"Unknown tool: {name!r}")
-
-            is_err = bool(data.get("error")) and not data.get("found", True)
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {
-                    "content": [
-                        {"type": "text", "text": json.dumps(data, ensure_ascii=False, indent=2)}
-                    ],
-                    "structuredContent": data,
-                    "isError": is_err,
-                },
-            }
-        except Exception as exc:
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {
-                    "content": [{"type": "text", "text": f"Tool error: {exc}"}],
-                    "isError": True,
-                },
-            }
-
-    return _error_response(req_id, -32601, f"Method not found: {method!r}")
+    """Stateless convenience wrapper around McpSession.handle_request."""
+    return McpSession(engine).handle_request(req)
 
 
 def serve() -> None:
-    engine = NafEngine()
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+
+    session = McpSession(NafEngine())
     for line in sys.stdin:
         raw = line.strip()
         if not raw:
@@ -265,7 +329,10 @@ def serve() -> None:
         if not isinstance(req, dict):
             _write_message(_error_response(None, -32600, "Invalid Request: expected JSON object"))
             continue
-        resp = handle_request(engine, req)
+        try:
+            resp = session.handle_request(req)
+        except Exception as exc:
+            resp = _error_response(req.get("id"), -32603, f"Internal error: {exc}")
         if resp is not None:
             _write_message(resp)
 
