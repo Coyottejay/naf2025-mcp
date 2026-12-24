@@ -537,7 +537,7 @@ class NafEngine:
             "found": True,
             "status": "single_target" if is_single_target else "multiple_targets",
             "relation": relation,
-            "requires_human_review": not is_single_target,
+            "requires_human_review": False,
             "rationale": rationale,
             "naf2008": source,
             "total_targets": len(candidates),
