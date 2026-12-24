@@ -51,6 +51,12 @@ class TestProductGuardrails(unittest.TestCase):
                 msg=f"Warning for {code} does not reference class {expected_class}: {warnings}",
             )
 
+    def test_class_level_mapping_flags_edition_shift(self) -> None:
+        for code in ("47.91", "20.51"):
+            res = self.engine.map_2008_to_2025(code)
+            self.assertEqual(res["status"], "class_level_input")
+            self.assertTrue(res["edition_shift"], msg=f"Missing edition shift for class {code}")
+
     def test_four_digit_class_requires_human_review(self) -> None:
         mapped = self.engine.map_2008_to_2025("47.91")
         self.assertEqual(mapped["status"], "class_level_input")
