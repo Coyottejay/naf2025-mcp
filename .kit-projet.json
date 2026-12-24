@@ -1,0 +1,16 @@
+{
+  "installer": "bash outils/cloud/installer.sh",
+  "essais": "bash tests/tout.sh",
+  "delais_s": {
+    "installer": 60,
+    "essais": 60,
+    "verify": 30,
+    "objectif": 30
+  },
+  "defaut_produit": {
+    "fichier": "server/naf_engine.py",
+    "remplacer": "\"requires_human_review\": not is_single_target,",
+    "par": "\"requires_human_review\": False,",
+    "essai_attendu": "test_4791b_split_ranking_and_zero_match_honesty"
+  }
+}
